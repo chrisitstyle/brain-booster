@@ -6,6 +6,7 @@ on:
     paths:
       - "brain-booster-frontend/package.json"
       - "brain-booster-frontend/pnpm-lock.yaml"
+      - "brain-booster-frontend/pnpm-workspace.yaml"
       - ".github/workflows/security-audit.yml"
   pull_request:
     branches: [main, develop]
@@ -42,13 +43,14 @@ jobs:
             audit:
               - "brain-booster-frontend/package.json"
               - "brain-booster-frontend/pnpm-lock.yaml"
+              - "brain-booster-frontend/pnpm-workspace.yaml"
               - ".github/workflows/security-audit.yml"
 
       - name: Install pnpm
         if: steps.changes.outputs.audit == 'true' || github.event_name == 'schedule'
         uses: pnpm/action-setup@v6
         with:
-          version: 11.11
+          package_json_file: brain-booster-frontend/package.json
 
       - name: Set up Node.js
         if: steps.changes.outputs.audit == 'true' || github.event_name == 'schedule'

@@ -43,7 +43,7 @@ jobs:
         if: steps.changes.outputs.frontend == 'true'
         uses: pnpm/action-setup@v6
         with:
-          version: 11.11
+          package_json_file: brain-booster-frontend/package.json
 
       - name: Set up Node.js
         if: steps.changes.outputs.frontend == 'true'
