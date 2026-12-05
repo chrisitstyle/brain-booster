@@ -19,7 +19,7 @@ public interface FlashcardRepository extends JpaRepository<Flashcard, Long> {
 
 
     /**
-     * Returns flashcards that the specified user has never reviewed.
+     * Includes cards without a user state and cards explicitly marked NEW.
      *
      * <p>The pageable limit prevents loading an entire large set
      * when only a small number of new cards is required.
@@ -33,10 +33,11 @@ public interface FlashcardRepository extends JpaRepository<Flashcard, Long> {
               FROM FlashcardReviewState reviewState
               WHERE reviewState.flashcard = flashcard
                 AND reviewState.user.userId = :userId
+                AND reviewState.state <> com.brainbooster.spacedrepetition.state.ReviewStage.NEW
           )
         ORDER BY flashcard.flashcardId ASC
         """)
-    List<Flashcard> findUnreviewedBySetIdAndUserId(
+    List<Flashcard> findNewCardsForReview(
             @Param("setId") Long setId,
             @Param("userId") Long userId,
             Pageable pageable);

@@ -63,6 +63,11 @@ jobs:
         working-directory: ./brain-booster-frontend
         run: pnpm lint
 
+      - name: Run frontend tests
+        if: steps.changes.outputs.frontend == 'true'
+        working-directory: ./brain-booster-frontend
+        run: pnpm test
+
       - name: Build Next.js application
         if: steps.changes.outputs.frontend == 'true'
         working-directory: ./brain-booster-frontend

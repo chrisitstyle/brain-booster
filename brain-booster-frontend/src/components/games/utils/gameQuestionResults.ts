@@ -1,4 +1,5 @@
 import type { Flashcard } from "@/api/flashcardService";
+import type { QuizQuestion } from "../game-utils";
 import type { SaveGameQuestionResultRequest } from "@/types/games";
 import type {
   GameQuestionType,
@@ -52,7 +53,7 @@ export function createDefinitionAnswerQuestionResult({
   wasCorrect,
   mistakesCount,
 }: {
-  flashcard: Flashcard;
+  flashcard: Pick<Flashcard, "flashcardId" | "term" | "definition">;
   questionOrder: number;
   questionType: Exclude<GameQuestionType, "matching" | "true-false">;
   userAnswer: string;
@@ -70,6 +71,30 @@ export function createDefinitionAnswerQuestionResult({
     correctAnswer: flashcard.definition,
     wasCorrect,
     mistakesCount,
+  });
+}
+
+export function createQuizQuestionResult(
+  flashcards: Flashcard[],
+  question: QuizQuestion,
+  questionOrder: number,
+  userAnswer: string,
+  wasCorrect: boolean,
+) {
+  if (!flashcards.some((card) => card.flashcardId === question.flashcardId)) {
+    return null;
+  }
+
+  return createDefinitionAnswerQuestionResult({
+    flashcard: {
+      flashcardId: question.flashcardId,
+      term: question.prompt,
+      definition: question.correctAnswer,
+    },
+    questionOrder,
+    questionType: "multiple-choice",
+    userAnswer,
+    wasCorrect,
   });
 }
 

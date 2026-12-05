@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 
 import type { Flashcard } from "@/api/flashcardService";
 import {
@@ -69,7 +69,6 @@ interface TestGameState {
   matchedIds: number[];
   matchingMistakes: number;
   matchingMistakesByFlashcardId: Record<number, number>;
-  mismatchIds: number[];
   isResultSaved: boolean;
   startedAt: number | null;
   finishedAt: number | null;
@@ -167,7 +166,6 @@ function createInitialTestState(flashcards: Flashcard[]): TestGameState {
     matchedIds: [],
     matchingMistakes: 0,
     matchingMistakesByFlashcardId: {},
-    mismatchIds: [],
     isResultSaved: false,
     startedAt: null,
     finishedAt: null,
@@ -184,7 +182,6 @@ function getResetQuestionState() {
     matchedIds: [],
     matchingMistakes: 0,
     matchingMistakesByFlashcardId: {},
-    mismatchIds: [],
   };
 }
 
@@ -327,13 +324,31 @@ export default function TestGame({ flashcards, setId }: TestGameProps) {
     matchedIds,
     matchingMistakes,
     matchingMistakesByFlashcardId = {},
-    mismatchIds,
     isResultSaved,
     startedAt,
     finishedAt,
   } = gameState;
 
   const currentQuestion = questions[currentIndex];
+
+  const hasMismatch =
+    selectedPromptId != null &&
+    selectedAnswerId != null &&
+    selectedPromptId !== selectedAnswerId;
+
+  useEffect(() => {
+    if (!hasMismatch) return;
+
+    const timer = window.setTimeout(() => {
+      setGameState((previous) => ({
+        ...previous,
+        selectedPromptId: null,
+        selectedAnswerId: null,
+      }));
+    }, 550);
+
+    return () => window.clearTimeout(timer);
+  }, [hasMismatch, setGameState]);
 
   const isFinished = hasStarted && currentIndex >= questions.length;
 
@@ -604,30 +619,26 @@ export default function TestGame({ flashcards, setId }: TestGameProps) {
   }
 
   function handleMatchingPromptClick(cardId: number) {
-    if (matchedIds.includes(cardId) || mismatchIds.length > 0) {
+    if (matchedIds.includes(cardId) || hasMismatch) {
       return;
     }
 
-    updateGameState({
-      selectedPromptId: cardId,
-    });
-
     if (selectedAnswerId !== null) {
       checkMatchingPair(cardId, selectedAnswerId);
+    } else {
+      updateGameState({ selectedPromptId: cardId });
     }
   }
 
   function handleMatchingAnswerClick(cardId: number) {
-    if (matchedIds.includes(cardId) || mismatchIds.length > 0) {
+    if (matchedIds.includes(cardId) || hasMismatch) {
       return;
     }
 
-    updateGameState({
-      selectedAnswerId: cardId,
-    });
-
     if (selectedPromptId !== null) {
       checkMatchingPair(selectedPromptId, cardId);
+    } else {
+      updateGameState({ selectedAnswerId: cardId });
     }
   }
 
@@ -651,16 +662,9 @@ export default function TestGame({ flashcards, setId }: TestGameProps) {
         promptId,
         answerId,
       }),
-      mismatchIds: [promptId, answerId],
+      selectedPromptId: promptId,
+      selectedAnswerId: answerId,
     });
-
-    window.setTimeout(() => {
-      updateGameState({
-        selectedPromptId: null,
-        selectedAnswerId: null,
-        mismatchIds: [],
-      });
-    }, 550);
   }
 
   function finishMatchingQuestion() {
@@ -1026,7 +1030,7 @@ export default function TestGame({ flashcards, setId }: TestGameProps) {
 
                   const isSelected = selectedPromptId === card.flashcardId;
 
-                  const isMismatch = mismatchIds.includes(card.flashcardId);
+                  const isMismatch = hasMismatch && isSelected;
 
                   const stateClassName = isMatched
                     ? matchingCorrectClass
@@ -1041,7 +1045,7 @@ export default function TestGame({ flashcards, setId }: TestGameProps) {
                       key={`prompt-${card.flashcardId}`}
                       type="button"
                       variant="outline"
-                      disabled={isMatched || mismatchIds.length > 0}
+                      disabled={isMatched || hasMismatch}
                       className={`h-auto min-h-14 w-full min-w-0 justify-start whitespace-normal break-words rounded-xl px-4 py-3 text-left leading-relaxed disabled:opacity-100 ${stateClassName}`}
                       onClick={() =>
                         handleMatchingPromptClick(card.flashcardId)
@@ -1063,7 +1067,7 @@ export default function TestGame({ flashcards, setId }: TestGameProps) {
 
                   const isSelected = selectedAnswerId === card.flashcardId;
 
-                  const isMismatch = mismatchIds.includes(card.flashcardId);
+                  const isMismatch = hasMismatch && isSelected;
 
                   const stateClassName = isMatched
                     ? matchingCorrectClass
@@ -1078,7 +1082,7 @@ export default function TestGame({ flashcards, setId }: TestGameProps) {
                       key={`answer-${card.flashcardId}`}
                       type="button"
                       variant="outline"
-                      disabled={isMatched || mismatchIds.length > 0}
+                      disabled={isMatched || hasMismatch}
                       className={`h-auto min-h-14 w-full min-w-0 justify-start whitespace-normal break-words rounded-xl px-4 py-3 text-left leading-relaxed disabled:opacity-100 ${stateClassName}`}
                       onClick={() =>
                         handleMatchingAnswerClick(card.flashcardId)

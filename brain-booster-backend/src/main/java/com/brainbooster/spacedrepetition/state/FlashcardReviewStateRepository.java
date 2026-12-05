@@ -1,5 +1,6 @@
 package com.brainbooster.spacedrepetition.state;
 
+import com.brainbooster.spacedrepetition.dto.ReviewCardDTO;
 import com.brainbooster.spacedrepetition.stats.ReviewStageCount;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -37,9 +38,16 @@ public interface FlashcardReviewStateRepository extends JpaRepository<FlashcardR
             Instant dueAt,
             Pageable pageable);
 
-    List<FlashcardReviewState> findByUser_UserIdAndFlashcard_FlashcardSet_SetId(
-            Long userId,
-            Long setId);
+    @Query("""
+        SELECT new com.brainbooster.spacedrepetition.dto.ReviewCardDTO(
+            card.flashcardId, card.term, card.definition, rs.state, rs.dueAt)
+        FROM FlashcardReviewState rs JOIN rs.flashcard card
+        WHERE rs.user.userId = :userId AND card.flashcardSet.setId = :setId
+          AND rs.state IN :stages AND rs.dueAt <= :currentTime
+        ORDER BY rs.dueAt, card.flashcardId
+        """)
+    List<ReviewCardDTO> findDueCards(Long userId, Long setId, Collection<ReviewStage> stages,
+                                     Instant currentTime, Pageable pageable);
 
 
     @Query("""

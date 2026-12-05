@@ -7,6 +7,7 @@ import com.brainbooster.flashcard.dto.FlashcardContentDTO;
 import com.brainbooster.flashcardset.FlashcardSet;
 import com.brainbooster.flashcardset.FlashcardSetRepository;
 import com.brainbooster.flashcardset.dto.FlashcardSetCreationDTO;
+import com.brainbooster.flashcardset.dto.FlashcardSetEditRequest;
 import com.brainbooster.flashcardset.dto.FlashcardSetUpdateDTO;
 import com.brainbooster.integration.AbstractIntegrationTest;
 import com.brainbooster.security.UserPrincipal;
@@ -22,6 +23,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.List;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -313,7 +315,57 @@ class FlashcardSetControllerIntegrationTest extends AbstractIntegrationTest {
                 .andExpect(status().isNotFound());
     }
 
-    // -- DELETE TESTS --
+    // -- ATOMIC EDIT TESTS --
+
+    @Test
+    void retriesApplyTheEditOnceAndPreserveExistingCardIds() throws Exception {
+        User owner = userRepository.findById(2L).orElseThrow();
+        var set = flashcardSetRepository.save(TestEntities.flashcardSetBuilder().user(owner).setId(null).build());
+        var kept = flashcardRepository.save(TestEntities.flashcardBuilder().flashcardSet(set).flashcardId(null).build());
+        var removed = flashcardRepository.save(TestEntities.flashcardBuilder().flashcardSet(set).flashcardId(null).build());
+        var edit = new FlashcardSetEditRequest("Updated", "Description", List.of(
+                new FlashcardSetEditRequest.Card(kept.getFlashcardId(), "same", "content"),
+                new FlashcardSetEditRequest.Card(null, "same", "content")), List.of(removed.getFlashcardId()));
+        String path = "/flashcard-sets/" + set.getSetId() + "/edits/" + UUID.randomUUID();
+        var request = put(path).contentType(MediaType.APPLICATION_JSON)
+                .header("Authorization", "Bearer " + jwtService.generateToken(UserPrincipal.from(owner)))
+                .content(objectMapper.writeValueAsString(edit));
+        mockMvc.perform(request).andExpect(status().isNoContent());
+        var firstIds = flashcardRepository.findAllByFlashcardSet_SetId(set.getSetId()).stream()
+                .map(Flashcard::getFlashcardId).toList();
+        mockMvc.perform(request).andExpect(status().isNoContent());
+        assertThat(firstIds).hasSize(2).contains(kept.getFlashcardId()).doesNotContain(removed.getFlashcardId());
+        assertThat(flashcardRepository.findAllByFlashcardSet_SetId(set.getSetId()))
+                .extracting(Flashcard::getFlashcardId).containsExactlyInAnyOrderElementsOf(firstIds);
+        assertThat(flashcardSetRepository.findById(set.getSetId()).orElseThrow().getSetName()).isEqualTo("Updated");
+
+        var changed = new FlashcardSetEditRequest("Another edit", edit.description(), edit.flashcards(), List.of());
+        mockMvc.perform(request.content(objectMapper.writeValueAsString(changed))).andExpect(status().isBadRequest());
+        User other = userRepository.findById(3L).orElseThrow();
+        mockMvc.perform(put(path).contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer " + jwtService.generateToken(UserPrincipal.from(other)))
+                        .content(objectMapper.writeValueAsString(edit)))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void invalidCardRollsBackTheSetAndAlreadyInsertedCards() throws Exception {
+        User owner = userRepository.findById(2L).orElseThrow();
+        var set = flashcardSetRepository.save(TestEntities.flashcardSetBuilder().user(owner)
+                .setId(null).setName("Original").build());
+        var edit = new FlashcardSetEditRequest("Updated", "Description", List.of(
+                new FlashcardSetEditRequest.Card(null, "new", "card")), List.of(99999L));
+        var request = put("/flashcard-sets/{setId}/edits/{editId}", set.getSetId(), UUID.randomUUID())
+                .header("Authorization", "Bearer " + jwtService.generateToken(UserPrincipal.from(owner)))
+                .contentType(MediaType.APPLICATION_JSON);
+        mockMvc.perform(request.content(objectMapper.writeValueAsString(edit))).andExpect(status().isBadRequest());
+        assertThat(flashcardSetRepository.findById(set.getSetId()).orElseThrow().getSetName()).isEqualTo("Original");
+        assertThat(flashcardRepository.findAllByFlashcardSet_SetId(set.getSetId())).isEmpty();
+
+        var corrected = new FlashcardSetEditRequest(edit.setName(), edit.description(), edit.flashcards(), List.of());
+        mockMvc.perform(request.content(objectMapper.writeValueAsString(corrected))).andExpect(status().isNoContent());
+        assertThat(flashcardRepository.findAllByFlashcardSet_SetId(set.getSetId())).hasSize(1);
+    }
 
     @Test
     @DisplayName("DELETE /flashcard-sets/{setId} - Should delete flashcard set and return 204 No Content")
