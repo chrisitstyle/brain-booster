@@ -15,7 +15,7 @@ import GameResultCard from "@/components/games/shared/GameResultCard";
 import GameShell from "@/components/games/shared/GameShell";
 import GameTimer from "@/components/games/shared/GameTimer";
 import { usePersistedGameState } from "@/components/games/shared/usePersistedGameState";
-import { createDefinitionAnswerQuestionResult } from "@/components/games/utils/gameQuestionResults";
+import { createQuizQuestionResult } from "@/components/games/utils/gameQuestionResults";
 import { Button } from "@/components/ui/button";
 import type { SaveGameQuestionResultRequest } from "@/types/games";
 
@@ -80,14 +80,6 @@ export default function QuizGame({ flashcards, setId }: QuizGameProps) {
     ? getElapsedGameSeconds(startedAt, finishedAt)
     : undefined;
 
-  const currentFlashcard = currentQuestion
-    ? flashcards.find(
-        (flashcard) =>
-          flashcard.term === currentQuestion.prompt &&
-          flashcard.definition === currentQuestion.correctAnswer,
-      )
-    : undefined;
-
   function updateGameState(nextState: Partial<QuizGameState>) {
     setGameState((previousState) => ({
       ...previousState,
@@ -126,26 +118,6 @@ export default function QuizGame({ flashcards, setId }: QuizGameProps) {
     });
   }
 
-  function createCurrentQuestionResult({
-    userAnswer,
-    wasCorrect,
-  }: {
-    userAnswer: string;
-    wasCorrect: boolean;
-  }) {
-    if (!currentFlashcard) {
-      return null;
-    }
-
-    return createDefinitionAnswerQuestionResult({
-      flashcard: currentFlashcard,
-      questionOrder: currentIndex,
-      questionType: "multiple-choice",
-      userAnswer,
-      wasCorrect,
-    });
-  }
-
   function handleAnswer(answer: string) {
     if (!currentQuestion || isAnswered) {
       return;
@@ -153,10 +125,9 @@ export default function QuizGame({ flashcards, setId }: QuizGameProps) {
 
     const isCorrect = answer === currentQuestion.correctAnswer;
 
-    const questionResult = createCurrentQuestionResult({
-      userAnswer: answer,
-      wasCorrect: isCorrect,
-    });
+    const questionResult = createQuizQuestionResult(
+      flashcards, currentQuestion, currentIndex, answer, isCorrect,
+    );
 
     updateGameState({
       selectedAnswer: answer,
@@ -172,10 +143,9 @@ export default function QuizGame({ flashcards, setId }: QuizGameProps) {
       return;
     }
 
-    const questionResult = createCurrentQuestionResult({
-      userAnswer: "I don't know",
-      wasCorrect: false,
-    });
+    const questionResult = createQuizQuestionResult(
+      flashcards, currentQuestion, currentIndex, "I don't know", false,
+    );
 
     updateGameState({
       selectedAnswer: currentQuestion.correctAnswer,

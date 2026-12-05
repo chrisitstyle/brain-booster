@@ -1,8 +1,10 @@
 
 package com.brainbooster.spacedrepetition;
 
+import com.brainbooster.exception.ResourceNotFoundException;
 import com.brainbooster.exception.ReviewConflictException;
 import com.brainbooster.flashcard.Flashcard;
+import com.brainbooster.flashcard.FlashcardRepository;
 import com.brainbooster.flashcardset.FlashcardSet;
 import com.brainbooster.integration.AbstractRepositoryTest;
 import com.brainbooster.security.AuthenticatedUser;
@@ -34,6 +36,8 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.context.transaction.TestTransaction;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -44,6 +48,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -78,6 +83,9 @@ class ReviewWorkflowIntegrationTest extends AbstractRepositoryTest {
 
     @Autowired
     private ReviewSessionService reviewSessionService;
+
+    @MockitoSpyBean
+    private FlashcardRepository flashcardRepository;
 
     @Autowired
     private FlashcardReviewStateRepository reviewStateRepository;
@@ -339,6 +347,49 @@ class ReviewWorkflowIntegrationTest extends AbstractRepositoryTest {
         assertThat(reviewQueue)
                 .extracting(ReviewCardDTO::flashcardId)
                 .containsExactly(firstFlashcard.getFlashcardId());
+        verifyNoInteractions(flashcardRepository);
+    }
+
+    @Test
+    void getReviewQueue_limitsEachStageAndKeepsDueCardsInOrder() {
+        reviewSettingsRepository.save(UserReviewSettings.builder().user(learningUser)
+                .newCardsPerDay(2).reviewLimitPerDay(1).build());
+        Instant due = clock.instant().minusSeconds(60);
+        Flashcard learning = persistFlashcard("learning", "due earlier");
+        Flashcard relearning = persistFlashcard("relearning", "due at the same time");
+        Flashcard recordedNew = persistFlashcard("new", "has an explicit NEW state");
+        Flashcard unseen = persistFlashcard("unseen", "no review state");
+        persistFlashcard("also unseen", "above the new-card limit");
+        Flashcard future = persistFlashcard("future", "due later");
+
+        persistReviewState(firstFlashcard, ReviewStage.REVIEW, due);
+        persistReviewState(secondFlashcard, ReviewStage.REVIEW, due);
+        persistReviewState(learning, ReviewStage.LEARNING, due.minusSeconds(1));
+        persistReviewState(relearning, ReviewStage.RELEARNING, due);
+        persistReviewState(recordedNew, ReviewStage.NEW, null);
+        persistReviewState(future, ReviewStage.LEARNING, due.plusSeconds(3600));
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(reviewSessionService.getReviewQueue(flashcardSet.getSetId()))
+                .extracting(ReviewCardDTO::flashcardId)
+                .containsExactly(learning.getFlashcardId(), firstFlashcard.getFlashcardId(),
+                        relearning.getFlashcardId(), recordedNew.getFlashcardId(), unseen.getFlashcardId());
+    }
+
+    private void persistReviewState(Flashcard card, ReviewStage stage, Instant due) {
+        entityManager.persist(FlashcardReviewState.builder().user(learningUser)
+                .flashcard(card).state(stage).dueAt(due).build());
+    }
+
+    @Test
+    void getReviewQueue_shouldRejectMissingSetInItsOwnReadTransaction() {
+        Long setId = flashcardSet.getSetId();
+        TestTransaction.flagForRollback();
+        TestTransaction.end();
+
+        assertThatThrownBy(() -> reviewSessionService.getReviewQueue(setId))
+                .isInstanceOf(ResourceNotFoundException.class);
     }
 
     @Test

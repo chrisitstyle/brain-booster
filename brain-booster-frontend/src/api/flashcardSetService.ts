@@ -16,6 +16,26 @@ export interface UpdateFlashcardSetData {
   description: string;
 }
 
+export interface FlashcardSetEdit extends UpdateFlashcardSetData {
+  flashcards: (CreateFlashcardContentData & { flashcardId?: number })[];
+  removedFlashcardIds: number[];
+}
+
+export function saveFlashcardSetEdit(
+  setId: string,
+  editId: string,
+  data: FlashcardSetEdit,
+  token: string,
+) {
+  return apiRequest<void>(`/flashcard-sets/${setId}/edits/${editId}`, {
+    method: "PUT",
+    token,
+    body: data,
+    responseType: "void",
+    fallbackMessage: "Failed to save study set.",
+  });
+}
+
 export interface FlashcardSet {
   setId: number;
   user: {

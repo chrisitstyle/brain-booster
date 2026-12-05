@@ -8,5 +8,7 @@ export function getGameStorageKey(
   setId: number | string,
   mode: GameModeStorageKey,
 ) {
-  return `brain-booster:game:${setId}:${mode}`;
+  const key = `brain-booster:game:${setId}:${mode}`;
+
+  return mode === "multiple-choice" ? `${key}:v2` : key;
 }

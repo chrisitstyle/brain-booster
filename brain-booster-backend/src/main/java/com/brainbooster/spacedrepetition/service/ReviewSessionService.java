@@ -3,16 +3,17 @@ package com.brainbooster.spacedrepetition.service;
 import com.brainbooster.exception.ResourceNotFoundException;
 import com.brainbooster.flashcard.Flashcard;
 import com.brainbooster.flashcard.FlashcardRepository;
-import com.brainbooster.flashcardset.FlashcardSet;
 import com.brainbooster.flashcardset.FlashcardSetRepository;
 import com.brainbooster.security.CurrentUserProvider;
 import com.brainbooster.spacedrepetition.dto.ReviewCardDTO;
-import com.brainbooster.spacedrepetition.state.FlashcardReviewState;
 import com.brainbooster.spacedrepetition.state.FlashcardReviewStateRepository;
 import com.brainbooster.spacedrepetition.state.ReviewStage;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
@@ -20,9 +21,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
 /**
  * Builds FSRS review queues for flashcard sets owned by the current user.
@@ -50,114 +48,39 @@ public class ReviewSessionService {
      * @param setId flashcard set identifier
      * @return ordered cards available for review
      */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<ReviewCardDTO> getReviewQueue(Long setId) {
         Long userId = currentUserProvider.getCurrentUser().userId();
 
-        FlashcardSet flashcardSet = flashcardSetRepository
-                .findByIdWithUser(setId)
+        Long ownerId = flashcardSetRepository.findOwnerId(setId)
                 .orElseThrow(() -> new ResourceNotFoundException("Flashcard set not found."));
-
-        verifySetOwnership(flashcardSet, userId);
+        if (!userId.equals(ownerId)) {
+            throw new AccessDeniedException("You can only review flashcards from your own sets.");
+        }
 
         Instant currentTime = clock.instant();
 
-        ReviewDailyAllowance allowance = reviewDailyLimitService.getAllowance(
-                        userId,
-                        currentTime);
+        ReviewDailyAllowance allowance = reviewDailyLimitService.getAllowance(userId, currentTime);
+        List<ReviewCardDTO> reviewQueue = new ArrayList<>(reviewStateRepository.findDueCards(
+                userId, setId, List.of(ReviewStage.LEARNING, ReviewStage.RELEARNING),
+                currentTime, Pageable.unpaged()));
 
-        List<FlashcardReviewState> reviewStates = reviewStateRepository
-                        .findByUser_UserIdAndFlashcard_FlashcardSet_SetId(
-                                userId,
-                                setId);
-
-        Map<Long, FlashcardReviewState> statesByFlashcardId = reviewStates.stream()
-                        .collect(Collectors.toMap(
-                                state -> state.getFlashcard()
-                                        .getFlashcardId(),
-                                Function.identity()));
-
-        List<ReviewCardDTO> reviewQueue = new ArrayList<>();
-
-        // prioritize already introduced cards that are currently due
-        List<FlashcardReviewState> dueStates = reviewStates.stream()
-                .filter(state -> state.getState() != ReviewStage.NEW)
-                .filter(state -> state.getDueAt() != null)
-                .filter(state ->
-                        !state.getDueAt().isAfter(currentTime))
-                .sorted(
-                        Comparator.comparing(
-                                        FlashcardReviewState::getDueAt)
-                                .thenComparing(state ->
-                                        state.getFlashcard()
-                                                .getFlashcardId()))
-                .toList();
-
-        for (FlashcardReviewState reviewState : dueStates) {
-            ReviewStage stage = reviewState.getState();
-
-            if (!allowance.allows(stage)) {
-                continue;
-            }
-
-            Flashcard flashcard = reviewState.getFlashcard();
-
-            reviewQueue.add(
-                    mapToReviewCard(
-                            flashcard,
-                            stage,
-                            reviewState.getDueAt()));
-
-            allowance = allowance.consume(stage);
+        if (allowance.allows(ReviewStage.REVIEW)) {
+            reviewQueue.addAll(reviewStateRepository.findDueCards(
+                    userId, setId, List.of(ReviewStage.REVIEW), currentTime,
+                    PageRequest.ofSize(Math.toIntExact(allowance.remainingReviews()))));
+            reviewQueue.sort(Comparator.comparing(ReviewCardDTO::dueAt).thenComparing(ReviewCardDTO::flashcardId));
         }
 
-        // introduce new cards only while new-card capacity remains
-        List<Flashcard> flashcards = flashcardRepository.findAllByFlashcardSet_SetId(setId);
-
-        flashcards.sort(Comparator.comparing(Flashcard::getFlashcardId));
-
-        for (Flashcard flashcard : flashcards) {
-            if (!allowance.allows(ReviewStage.NEW)) {
-                break;
-            }
-
-            FlashcardReviewState reviewState = statesByFlashcardId.get(flashcard.getFlashcardId());
-
-            if (reviewState == null
-                    || reviewState.getState() == ReviewStage.NEW) {
-                reviewQueue.add(mapToReviewCard(
-                        flashcard,
-                        ReviewStage.NEW,
-                        null));
-
-                allowance = allowance.consume(ReviewStage.NEW);
+        if (allowance.allows(ReviewStage.NEW)) {
+            var limit = PageRequest.ofSize(Math.toIntExact(allowance.remainingNewCards()));
+            for (Flashcard card : flashcardRepository.findNewCardsForReview(setId, userId, limit)) {
+                reviewQueue.add(new ReviewCardDTO(card.getFlashcardId(), card.getTerm(), card.getDefinition(),
+                        ReviewStage.NEW, null));
             }
         }
 
         return reviewQueue;
     }
 
-    private void verifySetOwnership(
-            FlashcardSet flashcardSet,
-            Long userId
-    ) {
-        Long ownerId = flashcardSet.getUser().getUserId();
-
-        if (!userId.equals(ownerId)) {
-            throw new AccessDeniedException("You can only review flashcards from your own sets.");
-        }
-    }
-
-    private ReviewCardDTO mapToReviewCard(
-            Flashcard flashcard,
-            ReviewStage stage,
-            Instant dueAt
-    ) {
-        return new ReviewCardDTO(
-                flashcard.getFlashcardId(),
-                flashcard.getTerm(),
-                flashcard.getDefinition(),
-                stage,
-                dueAt);
-    }
 }

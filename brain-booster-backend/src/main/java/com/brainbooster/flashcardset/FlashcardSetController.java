@@ -3,6 +3,7 @@ package com.brainbooster.flashcardset;
 import com.brainbooster.flashcard.dto.FlashcardDTO;
 import com.brainbooster.flashcardset.dto.FlashcardSetCreationDTO;
 import com.brainbooster.flashcardset.dto.FlashcardSetDTO;
+import com.brainbooster.flashcardset.dto.FlashcardSetEditRequest;
 import com.brainbooster.flashcardset.dto.FlashcardSetUpdateDTO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -15,6 +16,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.UUID;
 
 @Tag(name = "Flashcard Sets", description = "Endpoints for managing flashcard sets")
 @RestController
@@ -23,6 +25,16 @@ import java.util.List;
 public class FlashcardSetController {
 
     private final FlashcardSetService flashcardSetService;
+
+    @Operation(summary = "Save set details and card edits atomically",
+            description = "Retry the same edit with its original ID and body.",
+            security = @SecurityRequirement(name = "bearerAuth"))
+    @PutMapping("/{setId}/edits/{editId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void applyEdit(@PathVariable Long setId, @PathVariable UUID editId,
+                          @Valid @RequestBody FlashcardSetEditRequest request) {
+        flashcardSetService.applyEdit(setId, editId, request);
+    }
 
     @Operation(
             summary = "Create a new flashcard set",

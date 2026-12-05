@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, X } from "lucide-react";
 import { toast } from "sonner";
@@ -9,19 +9,17 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
 import { useAuth } from "@/context/AuthContext";
-import {
-  addFlashcard,
-  deleteFlashcard,
-  type Flashcard,
-  updateFlashcardById,
-} from "@/api/flashcardService";
+import { ApiError } from "@/api/apiError";
+import type { Flashcard } from "@/api/flashcardService";
 import {
   deleteFlashcardSet,
   type FlashcardSet,
-  updateFlashcardSetById,
+  type FlashcardSetEdit,
+  saveFlashcardSetEdit,
 } from "@/api/flashcardSetService";
 
 import { useFlashcardEditor } from "@/features/sets/hooks/use-flashcard-editor";
+import { prepareFlashcardEdits } from "@/features/sets/prepare-flashcard-edits";
 import { BottomSearchBar } from "@/features/sets/components/bottom-search-bar";
 import { ConfirmActionDialog } from "@/features/sets/components/confirm-action-dialog";
 import { EditorActionButtons } from "@/features/sets/components/editor-action-buttons";
@@ -49,6 +47,11 @@ export default function EditFlashcardSetClient({
   const [description, setDescription] = useState(initialSet.description ?? "");
   const [isPublic, setIsPublic] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
+  const [pendingEdit, setPendingEdit] = useState<{
+    id: string;
+    data: FlashcardSetEdit;
+  } | null>(null);
+  const saving = useRef(false);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [isImportDialogOpen, setIsImportDialogOpen] = useState(false);
 
@@ -70,8 +73,7 @@ export default function EditFlashcardSetClient({
           ],
   });
 
-  const isSaveDisabled =
-    isLoading || !title.trim() || flashcardEditor.validFlashcards.length < 1;
+  const isSaveDisabled = isLoading || !title.trim();
 
   const handleFlipTermsAndDefinitions = () => {
     flashcardEditor.flipTermsAndDefinitions();
@@ -79,6 +81,7 @@ export default function EditFlashcardSetClient({
   };
 
   const handleSave = async () => {
+    if (saving.current) return;
     if (!token) {
       toast.error("You must be logged in to edit this set.");
       return;
@@ -89,71 +92,44 @@ export default function EditFlashcardSetClient({
       return;
     }
 
-    if (flashcardEditor.validFlashcards.length < 1) {
-      toast.error("At least one completed flashcard is required.");
-      return;
+    let edit = pendingEdit;
+    if (!edit) {
+      const edits = prepareFlashcardEdits(
+        initialFlashcards,
+        flashcardEditor.flashcards,
+      );
+      if ("error" in edits) {
+        toast.error(edits.error);
+        return;
+      }
+      edit = {
+        id: crypto.randomUUID(),
+        data: {
+          setName: title.trim(),
+          description: description.trim(),
+          flashcards: edits.cardsToSave,
+          removedFlashcardIds: edits.removedFlashcardIds,
+        },
+      };
+      setPendingEdit(edit);
     }
 
+    saving.current = true;
     setIsLoading(true);
 
     try {
-      await updateFlashcardSetById(
-        setId,
-        {
-          setName: title.trim(),
-          description: description.trim(),
-        },
-        token,
-      );
-
-      const initialFlashcardIds = new Set(
-        initialFlashcards.map((flashcard) => flashcard.flashcardId),
-      );
-
-      const currentExistingFlashcardIds = new Set(
-        flashcardEditor.validFlashcards
-          .filter((flashcard) => flashcard.flashcardId)
-          .map((flashcard) => flashcard.flashcardId as number),
-      );
-
-      const removedFlashcardIds = [...initialFlashcardIds].filter(
-        (flashcardId) => !currentExistingFlashcardIds.has(flashcardId),
-      );
-
-      await Promise.all([
-        ...removedFlashcardIds.map((flashcardId) =>
-          deleteFlashcard(flashcardId, token),
-        ),
-
-        ...flashcardEditor.validFlashcards.map((flashcard) => {
-          if (flashcard.flashcardId) {
-            return updateFlashcardById(
-              flashcard.flashcardId,
-              {
-                term: flashcard.term.trim(),
-                definition: flashcard.definition.trim(),
-              },
-              token,
-            );
-          }
-
-          return addFlashcard(
-            {
-              setId: Number(setId),
-              term: flashcard.term.trim(),
-              definition: flashcard.definition.trim(),
-            },
-            token,
-          );
-        }),
-      ]);
-
+      await saveFlashcardSetEdit(setId, edit.id, edit.data, token);
       toast.success("Study set updated successfully.");
       router.push(`/users/${nickname}/sets/${setId}`);
     } catch (error) {
-      console.error("Failed to update study set:", error);
-      toast.error("Failed to update study set. Please try again.");
-    } finally {
+      if (error instanceof ApiError) {
+        // A later auth failure cannot tell us whether the original save committed.
+        if (error.status === 400 || (!pendingEdit && [401, 403, 404].includes(error.status))) {
+          setPendingEdit(null);
+        }
+        toast.error(error.message);
+      }
+      saving.current = false;
       setIsLoading(false);
     }
   };
@@ -178,6 +154,20 @@ export default function EditFlashcardSetClient({
       setIsDeleteDialogOpen(false);
     }
   };
+
+  if (pendingEdit) {
+    return (
+      <main className="mx-auto max-w-4xl space-y-4 px-4 py-8">
+        <h1 className="text-lg font-semibold">Edit study set</h1>
+        <p role="status">
+          {isLoading
+            ? "Saving your changes…"
+            : "The save could not be confirmed. Retry to confirm your changes."}
+        </p>
+        {!isLoading && <Button onClick={handleSave}>Retry save</Button>}
+      </main>
+    );
+  }
 
   return (
     <>

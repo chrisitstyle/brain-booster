@@ -83,6 +83,7 @@ public class SecurityConfiguration {
 
                         // flashcardSets - authenticated
                         .requestMatchers(HttpMethod.POST, "/flashcard-sets").authenticated()
+                        .requestMatchers(HttpMethod.PUT, "/flashcard-sets/*/edits/*").authenticated()
                         .requestMatchers(HttpMethod.PATCH, FLASHCARD_SET_BY_ID).authenticated()
                         .requestMatchers(HttpMethod.DELETE, FLASHCARD_SET_BY_ID).authenticated()
 
